@@ -522,7 +522,7 @@ function snakeInView(s, v) {
   for (let i = 0; i < tr.length; i += 8) { const p = tr[i]; if (p.x > v.x0 && p.x < v.x1 && p.y > v.y0 && p.y < v.y1) return true; }
   const p = tr[tr.length - 1]; return p.x > v.x0 && p.x < v.x1 && p.y > v.y0 && p.y < v.y1;
 }
-function snapshot(c) {
+function snapshot(c, lobby) {
   const v = viewFor(c), msg = { t: 's', T: tick, f: v.follow, s: [] };
   const seen = new Set();
   for (const s of snakes) {
@@ -539,7 +539,7 @@ function snapshot(c) {
   for (const id of c.knownS) if (!seen.has(id)) { c.knownS.delete(id); (msg.g || (msg.g = [])).push(id); }
   for (const [id, by] of deathsTick) if (c.knownS.has(id) || seen.has(id)) { c.knownS.delete(id); (msg.d || (msg.d = [])).push([id, by]); }
   for (const [fid, sid] of eatenTick) if (c.knownF.has(fid)) { c.knownF.delete(fid); (msg.fr || (msg.fr = [])).push([fid, sid]); }
-  if (tick % (SEND_EVERY * 2) === 0) {
+  if (tick % (lobby ? TICK : SEND_EVERY * 2) === 0) { // the lobby syncs food once a second
     const fa = [];
     foodGrid.box(v.x0, v.y0, v.x1, v.y1, f => { if (!f.dead && !c.knownF.has(f.id)) { c.knownF.add(f.id); fa.push([f.id, Math.round(f.x), Math.round(f.y), r1(f.v), f.c]); } });
     // also new foods spawned this tick (not yet in grid)
@@ -642,7 +642,10 @@ function gameTick() {
     for (const c of clients) {
       if (c.ws.readyState !== 1) continue;
       if (c.ws.bufferedAmount > 256 * 1024) continue; // slow client: skip a frame
-      send(c, snapshot(c));
+      // the lobby (whole field behind the menu) gets half the snapshots: it is only a backdrop
+      const lobby = !(c.snake && c.snake.alive) && !(c.deadAt && Date.now() - c.deadAt < 2500);
+      if (lobby && tick % (SEND_EVERY * 2) !== 0) continue;
+      send(c, snapshot(c, lobby));
       if (tick % 16 === 0) send(c, leaderboardMsg(c));
     }
     powersDirty = false; orbsDirty = false;
@@ -655,7 +658,8 @@ function loop() {
   acc += Number(now - lastTime) / 1e9; lastTime = now;
   if (acc > 0.25) acc = 0.25;
   while (acc >= DT) { const t0 = process.hrtime.bigint(); gameTick(); acc -= DT; const ms = Number(process.hrtime.bigint() - t0) / 1e6; perf.sum += ms; perf.n++; if (ms > 25) slow++; }
-  setTimeout(loop, 4);
+  // sleep until the next tick is due instead of polling every few ms: on a 0.1-CPU host idle wakeups eat the CPU budget
+  setTimeout(loop, Math.max(1, Math.floor((DT - acc) * 1000)));
 }
 loop();
 

@@ -230,6 +230,23 @@ function glow(col){
   gr.addColorStop(0,'#ffffff'); gr.addColorStop(0.16,col); gr.addColorStop(0.32,col+'aa'); gr.addColorStop(0.55,col+'33'); gr.addColorStop(1,col+'00');
   g.fillStyle=gr; g.fillRect(0,0,64,64); return spriteCache[col]=c;
 }
+// SOL coin sprite: the Solana mark (three slanted bars, purple to green) on a dark disc, drawn once
+let solSprite=null;
+function solLogo(){
+  if(solSprite) return solSprite;
+  const c=document.createElement('canvas'); c.width=c.height=128; const g=c.getContext('2d');
+  g.beginPath(); g.arc(64,64,60,0,TAU); g.fillStyle='#0b0f1f'; g.fill();
+  g.lineWidth=5; g.strokeStyle='rgba(255,255,255,.9)'; g.stroke();
+  const w=76, h=w*0.78, x0=64-w/2, y0=64-h/2, bh=h*0.25, sl=w*0.2;
+  const gr=g.createLinearGradient(x0,y0+h,x0+w,y0); gr.addColorStop(0,'#9945ff'); gr.addColorStop(0.55,'#43b4ca'); gr.addColorStop(1,'#14f195');
+  g.fillStyle=gr;
+  const bar=(y,flip)=>{ g.beginPath();
+    if(!flip){ g.moveTo(x0+sl,y); g.lineTo(x0+w,y); g.lineTo(x0+w-sl,y+bh); g.lineTo(x0,y+bh); }
+    else { g.moveTo(x0,y); g.lineTo(x0+w-sl,y); g.lineTo(x0+w,y+bh); g.lineTo(x0+sl,y+bh); }
+    g.closePath(); g.fill(); };
+  bar(y0,false); bar(y0+(h-bh)/2,true); bar(y0+h-bh,false);
+  return solSprite=c;
+}
 function render(dt){
   const t=nowS();
   // camera follows your snake (or the leader / where you died while in menus), zooming out as you grow
@@ -271,11 +288,9 @@ function render(dt){
   for(const p of powers){ X.save(); X.translate(p.x,p.y); X.rotate(t*1.5+p.ph); X.strokeStyle=POWERS[p.t].col; X.lineWidth=3; X.setLineDash([8,6]); X.beginPath(); X.arc(0,0,17,0,TAU); X.stroke(); X.restore();
     X.fillStyle='#fff'; X.font='bold 18px Segoe UI, sans-serif'; X.fillText(POWERS[p.t].icon,p.x,p.y+1); }
   for(const o of solOrbs){
-    const bob=Math.sin(t*3+o.id)*3, spin=Math.abs(Math.cos(t*2.2+o.id)), w=18*(0.35+0.65*spin);
-    const g=X.createLinearGradient(o.x-w,o.y-18,o.x+w,o.y+18); g.addColorStop(0,'#9945ff'); g.addColorStop(1,'#14f195');
-    X.fillStyle=g; X.beginPath(); X.ellipse(o.x,o.y+bob,w,18,0,0,TAU); X.fill(); X.lineWidth=2.5; X.strokeStyle='rgba(255,255,255,.85)'; X.stroke();
-    if(spin>0.45){ X.fillStyle='#fff'; X.font='900 19px Segoe UI, sans-serif'; X.fillText('◎',o.x,o.y+bob+1); }
-    X.font='800 14px Segoe UI, sans-serif'; X.fillStyle='#14f195'; X.fillText(solStr(o.l)+' SOL',o.x,o.y+bob-30);
+    const bob=Math.sin(t*3+o.id)*3, s=1+0.08*Math.sin(t*4+o.id);
+    X.save(); X.translate(o.x,o.y+bob); X.scale(s,s); X.drawImage(solLogo(),-32,-32,64,64); X.restore();
+    X.font='800 14px Segoe UI, sans-serif'; X.fillStyle='#14f195'; X.fillText(solStr(o.l)+' SOL',o.x,o.y+bob-40);
   }
   const order=[...snakes.values()].filter(s=>s.seen).sort((a,b)=>a.mass-b.mass);
   for(const s of order) drawSnake(s,t);
