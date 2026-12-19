@@ -126,7 +126,7 @@ function addSnake(n){
 }
 function onSnap(m){
   { const n=performance.now(); if(lastSnapAt){ snapGaps.push(n-lastSnapAt); if(snapGaps.length>60) snapGaps.shift();
-      if(snapGaps.length>=10){ const g=[...snapGaps].sort((a,b)=>a-b); INTERP=clamp(g[Math.floor(g.length*0.92)]/1000+0.035,0.09,0.32); } } lastSnapAt=n; }
+      if(snapGaps.length>=10){ const g=[...snapGaps].sort((a,b)=>a-b); INTERP=clamp(g[Math.floor(g.length*0.98)]/1000+0.03,0.1,0.3); } } lastSnapAt=n; }
   const T=m.T/TICKS, target=T-nowS(); followId=m.f||0;
   if(clockOff===null||target>clockOff+0.25||target<clockOff-0.6) clockOff=target; else clockOff+=(target-clockOff)*0.06;
   if(m.n) for(const n of m.n) addSnake(n);

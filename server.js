@@ -151,9 +151,10 @@ const POWER_DUR = { magnet: 9, ghost: 5, surge: 6 };
 
 class Grid {
   constructor(cell) { this.cell = cell; this.m = new Map(); }
-  clear() { this.m.clear(); }
+  clear() { for (const b of this.m.values()) b.length = 0; } // keep the bucket arrays, no re-allocation each tick
   key(i, j) { return (i + 512) * 4096 + (j + 512); }
-  add(o, x, y) { const k = this.key(Math.floor(x / this.cell), Math.floor(y / this.cell)); let b = this.m.get(k); if (!b) { b = []; this.m.set(k, b); } b.push(o); }
+  add(o, x, y) { const k = this.key(Math.floor(x / this.cell), Math.floor(y / this.cell)); let b = this.m.get(k); if (!b) { b = []; this.m.set(k, b); } b.push(o); return b; }
+  remove(o, b) { const i = b.indexOf(o); if (i >= 0) { b[i] = b[b.length - 1]; b.pop(); } }
   box(x0, y0, x1, y1, fn) {
     const c = this.cell, i0 = Math.floor(x0 / c), i1 = Math.floor(x1 / c), j0 = Math.floor(y0 / c), j1 = Math.floor(y1 / c);
     for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) { const b = this.m.get(this.key(i, j)); if (b) for (let n = 0; n < b.length; n++) fn(b[n]); }
@@ -163,6 +164,7 @@ class Grid {
 const foodGrid = new Grid(96), bodyGrid = new Grid(64);
 
 // ---------------- world state ----------------
+let deadFoods = [];
 let foods = new Map(), snakes = [], powers = [], natCount = 0, nextFood = 1, nextSnake = 1, nextPower = 1, tick = 0;
 let powersDirty = true;
 let eatenTick = [], deathsTick = [];
@@ -170,7 +172,16 @@ let eatenTick = [], deathsTick = [];
 function randInRect(k, m = 30) { return [rand(-(WX - m) * k, (WX - m) * k), rand(-(WY - m) * k, (WY - m) * k)]; }
 function spawnFood(x, y, v, nat, col) {
   const f = { id: nextFood++, x, y, v, nat, c: col || FOOD_COLORS[(Math.random() * FOOD_COLORS.length) | 0], dead: false };
-  foods.set(f.id, f); if (nat) natCount++; return f;
+  foods.set(f.id, f); if (nat) natCount++;
+  // food never moves, so it stays in the grid until eaten instead of the grid being rebuilt every tick
+  if (inRect(x, y)) f._b = foodGrid.add(f, x, y); else killFood(f);
+  return f;
+}
+function killFood(f) {
+  if (f.dead) return;
+  f.dead = true; if (f.nat) natCount--;
+  if (f._b) { foodGrid.remove(f, f._b); f._b = null; }
+  deadFoods.push(f.id);
 }
 function spawnNatural() { const [x, y] = randInRect(1); spawnFood(x, y, Math.random() < 0.08 ? rand(3, 5) : rand(0.8, 2.2), true); }
 // ---- SOL coins: spawn from a daily budget, carried until the holder survives SURVIVE_SEC, then banked ----
@@ -298,9 +309,14 @@ function moveSnake(s) {
   for (const k in s.pw) if (s.pw[k] > 0) s.pw[k] = Math.max(0, s.pw[k] - DT);
   if (s.mass > s.peak) s.peak = s.mass;
 }
+const bodyPool = []; let bodyUsed = 0;
 function indexBody(s) {
   const r = radiusOf(s.mass), k = Math.max(1, Math.round(r * 0.55 / STEP)), tr = s.trail;
-  for (let i = k; i < tr.length; i += k) bodyGrid.add({ s, x: tr[i].x, y: tr[i].y, r }, tr[i].x, tr[i].y);
+  for (let i = k; i < tr.length; i += k) {
+    // reuse body-point objects between ticks instead of allocating thousands per tick (less GC pauses)
+    const o = bodyPool[bodyUsed] || (bodyPool[bodyUsed] = {}); bodyUsed++;
+    o.s = s; o.x = tr[i].x; o.y = tr[i].y; o.r = r; bodyGrid.add(o, o.x, o.y);
+  }
 }
 function eat(s) {
   const r = radiusOf(s.mass);
@@ -309,7 +325,7 @@ function eat(s) {
     if (f.dead) return;
     const fr = Math.min(15, 2.6 + Math.sqrt(f.v) * 2.1), er = reach + fr;
     const dx = s.x - f.x, dy = s.y - f.y;
-    if (dx * dx + dy * dy < er * er) { f.dead = true; s.mass += f.v; if (f.nat) natCount--; eatenTick.push([f.id, s.id]); }
+    if (dx * dx + dy * dy < er * er) { s.mass += f.v; killFood(f); eatenTick.push([f.id, s.id]); }
   });
   for (let i = powers.length - 1; i >= 0; i--) {
     const p = powers[i];
@@ -615,13 +631,12 @@ function gameTick() {
   tick++;
   for (const s of snakes) if (s.alive && s.bot) botThink(s);
   for (const s of snakes) if (s.alive) moveSnake(s);
-  foodGrid.clear(); for (const f of foods.values()) if (!f.dead) foodGrid.add(f, f.x, f.y);
-  bodyGrid.clear(); for (const s of snakes) if (s.alive) indexBody(s);
+  bodyGrid.clear(); bodyUsed = 0; for (const s of snakes) if (s.alive) indexBody(s);
   for (const s of snakes) if (s.alive) eat(s);
   for (const s of snakes) if (s.alive) collide(s);
-  for (const [id, f] of foods) if (f.dead || !inRect(f.x, f.y)) { if (!f.dead && f.nat) natCount--; foods.delete(id); }
+  for (const id of deadFoods) foods.delete(id); deadFoods.length = 0;
   for (let i = 0; i < 25 && natCount < FOOD_N; i++) spawnNatural();
-  if (foods.size > 6500) { let drop = foods.size - 6500; for (const [id, f] of foods) { if (drop-- <= 0) break; if (!f.nat) { foods.delete(id); eatenTick.push([id, 0]); } } }
+  if (foods.size > 6500) { let drop = foods.size - 6500; for (const [id, f] of foods) { if (drop-- <= 0) break; if (!f.nat) { killFood(f); eatenTick.push([id, 0]); } } }
   if (powers.length < POWER_N && Math.random() < DT * 0.5) spawnPower();
   if (tick % TICK === 0) { maybeSpawnOrb(); bankCheck(); }
   // bots: respawn and keep the arena busy, fewer bots when more humans
