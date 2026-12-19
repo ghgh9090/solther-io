@@ -381,7 +381,7 @@ let last=performance.now();
 function loop(t){
   const dt=Math.min(0.05,(t-last)/1000); last=t;
   stepSnakes(); sendInput(); sendView(false); render(dt);
-  if(state==='dying'){ overTimer-=dt; if(overTimer<=0) showOver(); }
+  if(state==='dying'){ overTimer-=dt; if(overTimer<=0){ showMenu(); if(lastInfo&&lastInfo.lostL>0) toast(`You dropped ${solStr(lastInfo.lostL)} SOL`); } } // death: straight back to the lobby
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);

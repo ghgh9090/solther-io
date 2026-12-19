@@ -12,7 +12,7 @@ const num = (v, d) => (v === undefined || v === '' || isNaN(+v) ? d : +v);
 const CFG = {
   port: num(process.env.PORT, 8080),
   roundMinutes: num(process.env.ROUND_MINUTES, 5),
-  roundPoolSol: num(process.env.ROUND_POOL_SOL, 0),   // fixed pool per round; 0 = use POOL_PERCENT
+  roundPoolSol: num(process.env.ROUND_POOL_SOL, 1),   // fixed SOL per round split by the survivors; 0 = use POOL_PERCENT of the fee wallet
   poolPercent: num(process.env.POOL_PERCENT, 2),      // % of the *free* fee-wallet balance per round
   minAliveSec: num(process.env.MIN_ALIVE_SEC, 0),     // optional: must be alive this long at round end to get a share
   splitMode: process.env.SPLIT_MODE === 'equal' ? 'equal' : 'length',
@@ -26,7 +26,7 @@ const CFG = {
   dataDir: process.env.DATA_DIR || path.join(__dirname, 'data'),
   // SOL coins on the map
   orbPercent: num(process.env.ORB_PERCENT, 10),     // daily coin budget: % of the free fee-wallet balance (0 = off)
-  orbDailySol: num(process.env.ORB_DAILY_SOL, 0),   // optional hard cap per day in SOL (0 = no cap)
+  orbDailySol: num(process.env.ORB_DAILY_SOL, 0.5), // SOL per day in coins. With FEE_WALLET it is also capped by ORB_PERCENT of the free balance
   orbValueSol: num(process.env.ORB_VALUE_SOL, 0.002),
   orbMax: num(process.env.ORB_MAX, 6),
   surviveSec: num(process.env.SURVIVE_SEC, 60),
@@ -188,6 +188,11 @@ function freeLamports() {
 function orbBudgetLeft() {
   if (!orbsOn()) return 0;
   if (DB.orbDay.day !== today()) DB.orbDay = { day: today(), issued: 0, budget: 0 };
+  // no fee wallet set: a fixed ORB_DAILY_SOL per day, the owner pays it out from the admin page
+  if (!CFG.feeWallet && DEV_FAKE_VAULT == null) {
+    DB.orbDay.budget = Math.round(CFG.orbDailySol * LAMPORTS);
+    return Math.max(0, DB.orbDay.budget - DB.orbDay.issued);
+  }
   const free = freeLamports();
   if (!DB.orbDay.budget && free > 0) {
     let b = Math.floor(free * Math.max(0, CFG.orbPercent) / 100);
@@ -436,6 +441,8 @@ const isEligible = (s, now) => s.alive && !s.bot && now - s.born >= CFG.minAlive
 const weightOf = s => (CFG.splitMode === 'equal' ? 1 : Math.max(1, Math.floor(s.mass)));
 // Pool comes only from SOL that is not already promised to someone (owed balances, coins on the map, today's coin budget).
 function poolFrom(lamports) {
+  // no fee wallet: the round pays a fixed ROUND_POOL_SOL, the owner pays it out from the admin page
+  if (!CFG.feeWallet && DEV_FAKE_VAULT == null) return Math.round(CFG.roundPoolSol * LAMPORTS);
   if (lamports == null) return 0;
   const free = Math.max(0, lamports - totalOwed() - coinsInPlay() - orbBudgetLeft() - 5e6 /* keep 0.005 SOL for tx fees */);
   return CFG.roundPoolSol > 0 ? Math.min(Math.round(CFG.roundPoolSol * LAMPORTS), free) : Math.floor(free * CFG.poolPercent / 100);

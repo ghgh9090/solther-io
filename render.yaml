@@ -23,5 +23,7 @@ services:
         sync: false
       - key: UPSTASH_REDIS_REST_TOKEN
         sync: false
-      - key: ORB_DAILY_SOL      # SOL coins on the map per day, 0 = off
-        value: "0"
+      - key: ROUND_POOL_SOL     # SOL per round, split by everyone alive at the end
+        value: "1"
+      - key: ORB_DAILY_SOL      # SOL paid out in coins per day (you pay it from the admin page)
+        value: "0.5"
