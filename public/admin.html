@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>SOLTHER.io admin — payouts</title>
+<style>
+  body{margin:0;background:#070a16;color:#e8ecff;font-family:"Segoe UI",system-ui,sans-serif;padding:24px}
+  h1{font-size:22px;margin:0 0 4px} h2{font-size:15px;letter-spacing:1.5px;color:#8b93b8;margin:28px 0 10px}
+  .muted{color:#8b93b8;font-size:13px}
+  input{background:rgba(255,255,255,.06);border:1px solid rgba(140,170,255,.25);color:#e8ecff;border-radius:8px;padding:7px 9px;font-size:13px}
+  button{background:#4dc3ff;color:#04121c;border:0;border-radius:8px;padding:7px 12px;font-weight:700;cursor:pointer}
+  button.warn{background:#ff4d6d;color:#fff}
+  table{border-collapse:collapse;width:100%;max-width:1100px;font-size:13px}
+  td,th{padding:7px 8px;border-bottom:1px solid rgba(255,255,255,.07);text-align:left;vertical-align:middle}
+  th{color:#8b93b8;font-weight:600}
+  code{font-family:Consolas,monospace;font-size:12px;user-select:all}
+  .pend{color:#ffd23f;font-weight:700} .ok{color:#14f195;font-weight:700}
+  .box{max-width:1100px;background:rgba(12,16,34,.8);border:1px solid rgba(140,170,255,.18);border-radius:14px;padding:14px 16px;margin-bottom:12px}
+  a{color:#4dc3ff}
+</style>
+</head>
+<body>
+<h1>SOLTHER.io payouts</h1>
+<div class="muted">Round winnings and banked SOL coins all land in player balances. Send the owed amount from your fee wallet (Phantom/Solflare), paste the transaction signature, press Mark paid. It shows publicly with a Solscan link.</div>
+<div class="box" style="margin-top:16px">
+  Admin key: <input id="key" type="password" style="width:260px"> <button id="load">Load</button> <span id="msg" class="muted"></span>
+</div>
+<div id="out"></div>
+<script>
+const $=id=>document.getElementById(id);
+const esc=t=>String(t??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+$('key').value=sessionStorage.getItem('coil_admin')||'';
+async function api(path,body){
+  const r=await fetch(path,{method:body?'POST':'GET',headers:{'x-admin-key':$('key').value,'content-type':'application/json'},body:body?JSON.stringify(body):undefined});
+  const j=await r.json(); if(!r.ok) throw new Error(j.error||r.status); return j;
+}
+const sol=l=>l==null?'—':(l/1e9).toFixed(4);
+async function load(){
+  sessionStorage.setItem('coil_admin',$('key').value);
+  try{
+    const d=await api('/api/admin/state'); $('msg').textContent='';
+    const totalOwed=d.balances.reduce((a,b)=>a+b.owed,0);
+    let h=`<h2>CURRENT ROUND #${d.round.id} · ends ${new Date(d.round.end).toLocaleTimeString()}</h2>
+      <div class="box"><button class="warn" id="endNow">End round now</button> <span class="muted">Pays everyone alive right now and starts the next round.</span></div>`;
+    h+=`<h2>OWED TO PLAYERS · total ${sol(totalOwed)} SOL · coins today issued ${sol(d.orbsToday.issued)}, left ${sol(d.orbsToday.left)}</h2>
+      <div class="muted" style="margin-bottom:8px">You can pay less than the full amount; the rest stays owed.</div>
+      <table><tr><th>Name</th><th>Wallet (send here)</th><th>Earned</th><th>Paid</th><th>Owed SOL</th><th>Amount SOL</th><th>Tx signature</th><th></th></tr>
+      ${d.balances.map((b,i)=>`<tr><td>${esc(b.name)}</td><td><code>${esc(b.wallet)}</code></td><td>${sol(b.banked)}</td><td>${sol(b.paid)}</td><td class="pend">${sol(b.owed)}</td>
+        <td><input data-pa="${i}" value="${b.owed/1e9}" style="width:90px"></td><td><input data-ps="${i}" placeholder="paste signature" style="width:260px"></td>
+        <td><button data-pay="${i}" data-w="${esc(b.wallet)}">Mark paid</button></td></tr>`).join('')||'<tr><td colspan=8 class="muted">nobody is owed anything</td></tr>'}</table>
+      ${d.payouts.length?`<div class="muted" style="margin-top:10px">Recent payouts: ${d.payouts.slice(0,10).map(p=>`${esc(p.name)} ${sol(p.l)} SOL <a target="_blank" rel="noopener" href="https://solscan.io/tx/${encodeURIComponent(p.sig)}">tx</a>`).join(' · ')}</div>`:''}`;
+    h+=`<h2>FINISHED ROUNDS (survivors)</h2>`;
+    for(const x of d.history){
+      h+=`<div class="box"><b>Round #${x.id}</b> <span class="muted">${new Date(x.end).toLocaleString()} · ${x.survivors} survivor(s) · paid into balances ${sol(x.poolLamports)} SOL</span>
+      ${x.winners.length?`<table><tr><th>Name</th><th>Wallet</th><th>Length</th><th>Share SOL</th></tr>${x.winners.map(w=>`<tr><td>${esc(w.name)}</td><td><code>${esc(w.wallet)}</code></td><td>${w.mass}</td><td class="ok">${sol(w.l)}</td></tr>`).join('')}</table>`:'<div class="muted">nobody qualified</div>'}</div>`;
+    }
+    $('out').innerHTML=h;
+    $('endNow').onclick=async()=>{ if(!confirm('End the current round now and pay everyone alive?')) return; await api('/api/admin/end-round',{}); load(); };
+    document.querySelectorAll('[data-pay]').forEach(b=>b.onclick=async()=>{
+      const i=b.dataset.pay, sig=document.querySelector(`[data-ps="${i}"]`).value.trim(), amt=parseFloat(document.querySelector(`[data-pa="${i}"]`).value);
+      try{ await api('/api/admin/payout',{wallet:b.dataset.w,sig,lamports:Math.round(amt*1e9)}); load(); }catch(e){ alert(e.message); }
+    });
+  }catch(e){ $('msg').textContent='Error: '+e.message; }
+}
+$('load').onclick=load; if($('key').value) load();
+</script>
+</body>
+</html>

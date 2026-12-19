@@ -1,0 +1,26 @@
+# Render Blueprint: New > Blueprint > pick this repo. Render asks for the values marked sync: false.
+services:
+  - type: web
+    name: solther
+    runtime: node
+    plan: free
+    buildCommand: npm install --omit=dev
+    startCommand: node server.js
+    healthCheckPath: /api/status
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: TRUST_PROXY        # Render is a proxy: without this every player shares one IP
+        value: "1"
+      - key: ADMIN_KEY          # random admin password, see it in Render > Environment
+        generateValue: true
+      - key: FEE_WALLET         # wallet that receives the creator fees
+        sync: false
+      - key: TOKEN_CA           # token contract address, shows a Copy CA button
+        sync: false
+      - key: UPSTASH_REDIS_REST_URL
+        sync: false
+      - key: UPSTASH_REDIS_REST_TOKEN
+        sync: false
+      - key: ORB_DAILY_SOL      # SOL coins on the map per day, 0 = off
+        value: "0"

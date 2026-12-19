@@ -1,0 +1,16 @@
+{
+  "name": "solther-io",
+  "version": "1.0.0",
+  "private": true,
+  "description": "SOLTHER.io — online neon snake arena with Solana creator-fee rewards",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
