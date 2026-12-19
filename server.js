@@ -117,13 +117,14 @@ async function pushRemote() {
     .finally(() => { remoteBusy = null; });
   return remoteBusy;
 }
-function save() {
+function saveFile() {
   const tmp = STATE_FILE + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(DB));
   fs.renameSync(tmp, STATE_FILE);
-  remoteDirty = true;
 }
-setInterval(save, 30000);
+// save() is called on every money change; only those go to Upstash (the free plan has a bandwidth cap)
+function save() { saveFile(); remoteDirty = true; }
+setInterval(saveFile, 30000);
 setInterval(pushRemote, 3000); // money changes reach Upstash within a few seconds
 
 // ---------------- game constants ----------------

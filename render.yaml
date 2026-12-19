@@ -4,6 +4,7 @@ services:
     name: solther
     runtime: node
     plan: free
+    region: virginia       # same region as the Upstash database (us-east-1)
     buildCommand: npm install --omit=dev
     startCommand: node server.js
     healthCheckPath: /api/status
