@@ -22,7 +22,7 @@ const CFG = {
   adminKey: process.env.ADMIN_KEY || '',
   maxPerIp: num(process.env.MAX_PER_IP, 4),
   trustProxy: process.env.TRUST_PROXY === '1',
-  bots: num(process.env.BOTS, 10),
+  bots: num(process.env.BOTS, 14),
   dataDir: process.env.DATA_DIR || path.join(__dirname, 'data'),
   // SOL coins on the map
   orbDailySol: num(process.env.ORB_DAILY_SOL, 0),   // 0 = feature off
@@ -130,13 +130,13 @@ setInterval(pushRemote, 3000); // money changes reach Upstash within a few secon
 // ---------------- game constants ----------------
 // The whole arena fits on one screen, so it is small; food and pickups scale with its area.
 // Rectangular arena (half-width WX, half-height WY), shaped like a wide screen. Walls bounce, they don't kill.
-const WX = num(process.env.WORLD_W, 1150), WY = num(process.env.WORLD_H, 650);
+const WX = num(process.env.WORLD_W, 2200), WY = num(process.env.WORLD_H, 2200);
 const AREA_K = (4 * WX * WY) / (Math.PI * 3200 * 3200);
 const inRect = (x, y, m = 0) => Math.abs(x) <= WX - m && Math.abs(y) <= WY - m;
 const clampRect = (x, y, m) => [clamp(x, -WX + m, WX - m), clamp(y, -WY + m, WY - m)];
 const TAU = Math.PI * 2, STEP = 4, START_MASS = 12, SKIN_N = 12;
 const FOOD_N = num(process.env.FOOD, Math.round(2300 * AREA_K * 1.8)), POWER_N = Math.max(2, Math.round(7 * AREA_K * 2.5));
-const TICK = 30, DT = 1 / TICK;
+const TICK = 30, DT = 1 / TICK, SEND_EVERY = num(process.env.SEND_EVERY, 2);
 const rand = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 function angDiff(a, b) { let d = (a - b) % TAU; if (d > Math.PI) d -= TAU; if (d < -Math.PI) d += TAU; return d; }
@@ -512,7 +512,7 @@ function snapshot(c) {
   for (const id of c.knownS) if (!seen.has(id)) { c.knownS.delete(id); (msg.g || (msg.g = [])).push(id); }
   for (const [id, by] of deathsTick) if (c.knownS.has(id) || seen.has(id)) { c.knownS.delete(id); (msg.d || (msg.d = [])).push([id, by]); }
   for (const [fid, sid] of eatenTick) if (c.knownF.has(fid)) { c.knownF.delete(fid); (msg.fr || (msg.fr = [])).push([fid, sid]); }
-  if (tick % 3 === 0) {
+  if (tick % (SEND_EVERY * 2) === 0) {
     const fa = [];
     foodGrid.box(v.x0, v.y0, v.x1, v.y1, f => { if (!f.dead && !c.knownF.has(f.id)) { c.knownF.add(f.id); fa.push([f.id, Math.round(f.x), Math.round(f.y), r1(f.v), f.c]); } });
     // also new foods spawned this tick (not yet in grid)
@@ -582,9 +582,10 @@ function onMessage(c, raw) {
 
 // ---------------- main loop ----------------
 let lastTime = process.hrtime.bigint(), acc = 0, slow = 0;
+const perf = { sum: 0, n: 0, avg: 0 };
+setInterval(() => { perf.avg = perf.n ? +(perf.sum / perf.n).toFixed(2) : 0; perf.sum = 0; perf.n = 0; }, 5000);
 function gameTick() {
   tick++;
-  eatenTick = []; deathsTick = [];
   for (const s of snakes) if (s.alive && s.bot) botThink(s);
   for (const s of snakes) if (s.alive) moveSnake(s);
   foodGrid.clear(); for (const f of foods.values()) if (!f.dead) foodGrid.add(f, f.x, f.y);
@@ -609,20 +610,24 @@ function gameTick() {
   if (bots < targetBots && tick % 15 === 0) makeBot();
   else if (bots > targetBots + 2) { const b = snakes.find(s => s.bot && s.alive && s.mass < 30); if (b) kill(b, null); }
 
-  for (const c of clients) {
-    if (c.ws.readyState !== 1) continue;
-    if (c.ws.bufferedAmount > 512 * 1024) continue; // slow client: skip a frame
-    send(c, snapshot(c));
-    if (tick % 15 === 0) send(c, leaderboardMsg(c));
+  // snapshots go out every SEND_EVERY ticks (15/s): half the traffic and CPU of sending every tick
+  if (tick % SEND_EVERY === 0) {
+    for (const c of clients) {
+      if (c.ws.readyState !== 1) continue;
+      if (c.ws.bufferedAmount > 256 * 1024) continue; // slow client: skip a frame
+      send(c, snapshot(c));
+      if (tick % 16 === 0) send(c, leaderboardMsg(c));
+    }
+    powersDirty = false; orbsDirty = false;
+    eatenTick = []; deathsTick = [];
   }
-  powersDirty = false; orbsDirty = false;
   if (tick % TICK === 0) for (const c of clients) c.msgs = 0;
 }
 function loop() {
   const now = process.hrtime.bigint();
   acc += Number(now - lastTime) / 1e9; lastTime = now;
   if (acc > 0.25) acc = 0.25;
-  while (acc >= DT) { const t0 = Date.now(); gameTick(); acc -= DT; if (Date.now() - t0 > 25) slow++; }
+  while (acc >= DT) { const t0 = process.hrtime.bigint(); gameTick(); acc -= DT; const ms = Number(process.hrtime.bigint() - t0) / 1e6; perf.sum += ms; perf.n++; if (ms > 25) slow++; }
   setTimeout(loop, 4);
 }
 loop();
@@ -659,6 +664,7 @@ const server = http.createServer(async (req, res) => {
           qualifiedNow: snakes.filter(s => isEligible(s, Date.now())).length },
         vault: { wallet: CFG.feeWallet, sol: lam(lamports), poolSol: lamports == null ? null : lam(poolFrom(lamports)) },
         tokenCa: CFG.tokenCa, online: clients.size, history: publicHistory(),
+        perf: { tickMs: perf.avg, slowTicks: slow, snakes: snakes.length, foods: foods.size },
         orbs: { enabled: CFG.orbDailySol > 0, valueSol: CFG.orbValueSol, surviveSec: CFG.surviveSec, dailySol: CFG.orbDailySol,
           leftTodaySol: lam(orbBudgetLeft()), onMap: solOrbs.length },
         banks: DB.banks.slice(0, 8).map(b => ({ name: b.name, sol: lam(b.l), at: b.at })),

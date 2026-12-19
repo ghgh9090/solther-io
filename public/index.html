@@ -87,8 +87,8 @@ let W=0,H=0,DPR=1;
 function resize(){ DPR=Math.min(2,devicePixelRatio||1); W=innerWidth; H=innerHeight; C.width=W*DPR; C.height=H*DPR; C.style.width=W+'px'; C.style.height=H+'px'; sendView(true); }
 addEventListener('resize', resize);
 
-const TAU=Math.PI*2, STEP=4, INTERP=0.1;
-let WX=1150, WY=650, MIN_ALIVE=0, SURVIVE=60;
+const TAU=Math.PI*2, STEP=4, INTERP=0.11;
+let WX=2200, WY=2200, MIN_ALIVE=0, SURVIVE=60, TICKS=20, followId=0;
 const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const radiusOf=m=>9+Math.sqrt(m)*0.38, lengthOf=m=>60+25*Math.sqrt(m);
 const IS_TOUCH=matchMedia('(pointer:coarse)').matches;
@@ -111,7 +111,7 @@ const store={ get:k=>localStorage.getItem('solther_'+k)||'', set:(k,v)=>localSto
 // ---------- world mirror ----------
 const snakes=new Map(), foods=new Map(); let powers=[], bursts=[], solOrbs=[];
 let myId=0, state='menu', roundEnd=0, poolNow=0, owedNow=0, clockOff=null;
-const cam={x:0,y:0,z:0.5};
+const cam={x:0,y:0,z:0.8,init:false};
 const input={mx:0,my:0,boost:false,lastA:0,lastB:false,lastSent:0};
 let lastInfo=null, overTimer=0;
 const nowS=()=>performance.now()/1000, renderTime=()=>nowS()+(clockOff||0)-INTERP;
@@ -124,7 +124,7 @@ function addSnake(n){
   snakes.set(n.i,{id:n.i,name:n.nm,skin:n.sk,trail:tr,buf:[],x:tr[0].x,y:tr[0].y,ang:0,mass:12,fl:0,seen:false});
 }
 function onSnap(m){
-  const T=m.T/30, target=T-nowS();
+  const T=m.T/TICKS, target=T-nowS(); followId=m.f||0;
   if(clockOff===null||target>clockOff+0.25||target<clockOff-0.6) clockOff=target; else clockOff+=(target-clockOff)*0.06;
   if(m.n) for(const n of m.n) addSnake(n);
   for(const e of m.s){ const s=snakes.get(e[0]); if(!s) continue;
@@ -172,7 +172,7 @@ function connect(){
     const m=JSON.parse(e.data);
     if(m.t==='s') onSnap(m);
     else if(m.t==='lb') onLb(m);
-    else if(m.t==='hello'){ WX=m.wx; WY=m.wy; MIN_ALIVE=m.minAliveSec||0; SURVIVE=m.surviveSec||60; roundEnd=m.rend; sendView(true); }
+    else if(m.t==='hello'){ WX=m.wx; WY=m.wy; TICKS=m.tick||20; MIN_ALIVE=m.minAliveSec||0; SURVIVE=m.surviveSec||60; roundEnd=m.rend; sendView(true); }
     else if(m.t==='you'){ myId=m.id; if(m.claim) store.set('claim',m.claim); state='play'; enterPlay(); }
     else if(m.t==='sol') toast(`+${solStr(m.l)} SOL · survive ${m.sec}s to keep it`,true);
     else if(m.t==='banked'){ owedNow=m.owed; toast(`✓ ${solStr(m.l)} SOL is yours`,true); }
@@ -187,7 +187,7 @@ let lastView=0;
 function sendView(force){ const t=performance.now(); if(!force&&t-lastView<800) return; lastView=t; wsSend({t:'view',w:Math.ceil(W/2/cam.z),h:Math.ceil(H/2/cam.z)}); }
 function sendInput(){
   if(state!=='play') return; const me=snakes.get(myId); if(!me) return;
-  const sx=me.x*cam.z+W/2, sy=me.y*cam.z+H/2, dx=input.mx-sx, dy=input.my-sy;
+  const sx=(me.x-cam.x)*cam.z+W/2, sy=(me.y-cam.y)*cam.z+H/2, dx=input.mx-sx, dy=input.my-sy;
   const a=dx*dx+dy*dy>36?Math.atan2(dy,dx):input.lastA, t=performance.now();
   if(t-input.lastSent>33&&(Math.abs(a-input.lastA)>0.01||input.boost!==input.lastB||t-input.lastSent>250)){
     wsSend({t:'in',a:Math.round(a*1000)/1000,b:input.boost?1:0}); input.lastA=a; input.lastB=input.boost; input.lastSent=t; }
@@ -227,15 +227,29 @@ function glow(col){
 }
 function render(dt){
   const t=nowS();
-  cam.z=Math.min(W/(2*WX),H/(2*WY));
-  const z=cam.z;
-  X.setTransform(DPR,0,0,DPR,0,0); X.fillStyle='#070a16'; X.fillRect(0,0,W,H);
-  X.setTransform(DPR*z,0,0,DPR*z,DPR*W/2,DPR*H/2);
-  const G=56, ds=1.4/z; X.fillStyle='rgba(120,150,255,0.11)';
-  for(let gy=-Math.floor(WY/G)*G; gy<=WY; gy+=G) for(let gx=-Math.floor(WX/G)*G; gx<=WX; gx+=G){ const px=gx+(((gy/G)&1)?G/2:0); if(px<=WX) X.fillRect(px-ds,gy-ds,ds*2,ds*2); }
+  // camera follows your snake (or the leader / where you died while in menus), zooming out as you grow
+  const tgt=snakes.get(myId)||snakes.get(followId);
+  if(tgt&&tgt.seen){
+    const base=clamp(Math.max(W,H)/1500,0.62,1.25), r0=radiusOf(tgt.mass);
+    const zt=base*clamp(1.15-(r0-10)*0.017,0.42,1.15)*(state==='play'?1:0.8);
+    if(!cam.init){ cam.x=tgt.x; cam.y=tgt.y; cam.z=zt; cam.init=true; }
+    cam.z+=(zt-cam.z)*0.04;
+    const k=state==='play'?0.2:0.04; cam.x+=(tgt.x-cam.x)*k; cam.y+=(tgt.y-cam.y)*k;
+  } else if(!cam.init) cam.z=clamp(Math.max(W,H)/1500,0.62,1.25)*0.8;
+  const z=cam.z, vx0=cam.x-W/2/z-60, vx1=cam.x+W/2/z+60, vy0=cam.y-H/2/z-60, vy1=cam.y+H/2/z+60;
+  X.setTransform(DPR,0,0,DPR,0,0); X.fillStyle='#1a0610'; X.fillRect(0,0,W,H);
+  X.setTransform(DPR*z,0,0,DPR*z,DPR*(W/2-cam.x*z),DPR*(H/2-cam.y*z));
+  X.fillStyle='#070a16'; X.fillRect(-WX,-WY,WX*2,WY*2);
+  const G=56, ds=1.6/Math.max(z,0.5); X.fillStyle='rgba(120,150,255,0.13)';
+  const gx0=Math.max(-WX,Math.floor(vx0/G)*G), gx1=Math.min(WX,vx1), gy0=Math.max(-WY,Math.floor(vy0/G)*G), gy1=Math.min(WY,vy1);
+  for(let gy=gy0; gy<=gy1; gy+=G) for(let gx=gx0; gx<=gx1; gx+=G){ const px=gx+(((gy/G)&1)?G/2:0); if(px<=WX) X.fillRect(px-ds,gy-ds,ds*2,ds*2); }
+  // arena wall, only visible when you are near it
+  X.strokeStyle='rgba(255,77,109,0.55)'; X.lineWidth=6; X.strokeRect(-WX,-WY,WX*2,WY*2);
+  X.strokeStyle='rgba(255,77,109,0.15)'; X.lineWidth=26; X.strokeRect(-WX,-WY,WX*2,WY*2);
   X.globalCompositeOperation='lighter';
   for(const [id,f] of foods){
     if(f.eat){ const s=snakes.get(f.eat); if(!s||t-f.eatT>0.16){ foods.delete(id); continue; } f.x+=(s.x-f.x)*0.35; f.y+=(s.y-f.y)*0.35; }
+    if(f.x<vx0||f.x>vx1||f.y<vy0||f.y>vy1) continue;
     const R=f.r*3.2*(1+0.14*Math.sin(t*3+f.ph))*Math.min(1,(t-f.born)*4); X.drawImage(glow(f.c),f.x-R,f.y-R,R*2,R*2);
   }
   for(const p of powers){ const R=40+6*Math.sin(t*4+p.ph); X.drawImage(glow(POWERS[p.t].col),p.x-R,p.y-R,R*2,R*2); }
@@ -257,7 +271,8 @@ function render(dt){
   // screen-space labels
   X.setTransform(DPR,0,0,DPR,0,0); X.textAlign='center'; X.textBaseline='bottom';
   for(const s of order){
-    const sx=s.x*z+W/2, sy=s.y*z+H/2, r=radiusOf(s.mass)*z;
+    const sx=(s.x-cam.x)*z+W/2, sy=(s.y-cam.y)*z+H/2, r=radiusOf(s.mass)*z;
+    if(sx<-80||sx>W+80||sy<-80||sy>H+80) continue;
     if(s.id===myId&&state==='play'){ const rr=r+9+3*Math.sin(t*6); X.strokeStyle='rgba(255,255,255,.75)'; X.lineWidth=2; X.beginPath(); X.arc(sx,sy,rr,0,TAU); X.stroke(); X.font='800 12px Segoe UI, sans-serif'; X.fillStyle='#fff'; X.fillText('YOU',sx,sy-rr-2); }
     else { X.font='600 11px Segoe UI, sans-serif'; X.fillStyle='rgba(255,255,255,.6)'; X.fillText(s.name,sx,sy-r-5); }
   }
