@@ -87,7 +87,8 @@ let W=0,H=0,DPR=1;
 function resize(){ DPR=Math.min(2,devicePixelRatio||1); W=innerWidth; H=innerHeight; C.width=W*DPR; C.height=H*DPR; C.style.width=W+'px'; C.style.height=H+'px'; sendView(true); }
 addEventListener('resize', resize);
 
-const TAU=Math.PI*2, STEP=4, INTERP=0.11;
+const TAU=Math.PI*2, STEP=4;
+let INTERP=0.12; const snapGaps=[]; let lastSnapAt=0; // INTERP adapts to how evenly snapshots arrive
 let WX=2200, WY=2200, MIN_ALIVE=0, SURVIVE=60, TICKS=20, followId=0;
 const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const radiusOf=m=>9+Math.sqrt(m)*0.38, lengthOf=m=>60+25*Math.sqrt(m);
@@ -124,6 +125,8 @@ function addSnake(n){
   snakes.set(n.i,{id:n.i,name:n.nm,skin:n.sk,trail:tr,buf:[],x:tr[0].x,y:tr[0].y,ang:0,mass:12,fl:0,seen:false});
 }
 function onSnap(m){
+  { const n=performance.now(); if(lastSnapAt){ snapGaps.push(n-lastSnapAt); if(snapGaps.length>60) snapGaps.shift();
+      if(snapGaps.length>=10){ const g=[...snapGaps].sort((a,b)=>a-b); INTERP=clamp(g[Math.floor(g.length*0.92)]/1000+0.035,0.09,0.32); } } lastSnapAt=n; }
   const T=m.T/TICKS, target=T-nowS(); followId=m.f||0;
   if(clockOff===null||target>clockOff+0.25||target<clockOff-0.6) clockOff=target; else clockOff+=(target-clockOff)*0.06;
   if(m.n) for(const n of m.n) addSnake(n);
@@ -138,6 +141,20 @@ function onSnap(m){
   if(m.o) solOrbs=m.o.map(o=>({id:o[0],x:o[1],y:o[2],l:o[3]}));
 }
 function burst(s){ const cols=SKINS[s.skin].c; for(let i=0;i<Math.min(60,s.trail.length/4);i++){ const p=s.trail[(Math.random()*s.trail.length)|0]; bursts.push({x:p.x,y:p.y,vx:(Math.random()-.5)*300,vy:(Math.random()-.5)*300,t:0,c:cols[i%cols.length]}); } }
+// Your own snake is not drawn in the past like the others: start from the newest server state and
+// replay your current steering up to "now", using the same turn/speed rules as the server.
+function predictMe(s){
+  const L=s.buf[s.buf.length-1]; if(!L) return null;
+  let ahead=nowS()+(clockOff||0)-L.t; if(ahead<0) ahead=0; if(ahead>0.3) ahead=0.3;
+  let x=L.x, y=L.y, a=L.a; const r=radiusOf(L.m), boost=input.boost&&L.m>16;
+  const sp=boost?470:235, turnRate=5.4/(1+(r-9)/26)*(boost?0.85:1), step=1/120;
+  for(let t=0;t<ahead;t+=step){ const dt=Math.min(step,ahead-t);
+    let d=(input.lastA-a)%TAU; if(d>Math.PI) d-=TAU; if(d<-Math.PI) d+=TAU;
+    a+=clamp(d,-turnRate*dt,turnRate*dt); x+=Math.cos(a)*sp*dt; y+=Math.sin(a)*sp*dt; }
+  // smooth out small corrections so a late snapshot doesn't make the head jump
+  if(s.pX!==undefined&&Math.hypot(x-s.pX,y-s.pY)<60){ x=s.pX+(x-s.pX)*0.55; y=s.pY+(y-s.pY)*0.55; }
+  s.pX=x; s.pY=y; return {x,y,a};
+}
 function stepSnakes(){
   const rt=renderTime();
   for(const s of snakes.values()){
@@ -150,6 +167,7 @@ function stepSnakes(){
       x=p.x+(q.x-p.x)*k; y=p.y+(q.y-p.y)*k; m=p.m+(q.m-p.m)*k; fl=q.fl;
       let d=(q.a-p.a)%TAU; if(d>Math.PI) d-=TAU; if(d<-Math.PI) d+=TAU; a=p.a+d*k;
       if(i>2) b.splice(0,i-2); }
+    if(s.id===myId&&state==='play'){ const pr=predictMe(s); if(pr){ x=pr.x; y=pr.y; a=pr.a; } }
     s.x=x; s.y=y; s.ang=a; s.mass=m; s.fl=fl;
     const tr=s.trail, h=tr[0]; h.x=x; h.y=y;
     let p=tr[1], dx=h.x-p.x, dy=h.y-p.y, d=Math.hypot(dx,dy);
