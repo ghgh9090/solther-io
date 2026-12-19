@@ -82,16 +82,27 @@ $env:ADMIN_KEY="придумай-длинный-ключ"; $env:FEE_WALLET="ад
 | `ORB_MAX` | максимум новых монет на карте одновременно | 6 |
 | `SURVIVE_SEC` | сколько секунд нужно прожить, чтобы монета зачислилась | 60 |
 
-## Деплой
+## Деплой (Render Free + Upstash, бесплатно)
 
-На Vercel и Netlify **не получится**: им нужен постоянно работающий процесс с WebSocket.
-Подходят:
+На Vercel и Netlify **не получится**: игре нужен постоянно работающий процесс с WebSocket.
 
-- **Railway** или **Render** (Web Service + Volume/Disk для `DATA_DIR`): подключаешь репозиторий,
-  команда запуска `npm start`, переменные из таблицы выше. Обязательно подключи диск, иначе история раундов пропадёт при перезапуске.
-- **VPS** (Hetzner, DigitalOcean, примерно $5 в месяц): `node server.js` под pm2, перед ним Caddy или nginx для HTTPS (wss://).
+1. **Upstash** (upstash.com) → Create Database → Redis, регион Frankfurt или ближе к игрокам.
+   На вкладке REST API скопируй `UPSTASH_REDIS_REST_URL` и `UPSTASH_REDIS_REST_TOKEN`.
+   Там хранятся балансы и раунды: у бесплатного Render нет диска, и без Upstash всё пропадёт при перезапуске.
+   Если Upstash недоступен, сервер не запустится. Это нарочно: лучше не стартовать, чем стартовать с пустыми балансами.
+2. **GitHub**: создай пустой репозиторий и залей туда эту папку (`git push`).
+3. **Render** (render.com, вход через GitHub) → New → Blueprint → выбери репозиторий.
+   Render прочитает `render.yaml` и спросит `FEE_WALLET`, `TOKEN_CA` и два ключа Upstash.
+   `ADMIN_KEY` создастся сам: смотри его в Render → solther → Environment.
+4. **Домен**: Render → solther → Settings → Custom Domains → добавь `soltherio.fun` и `www.soltherio.fun`.
+   В Porkbun → DNS удали стандартные записи-заглушку (ALIAS на `pixie.porkbun.com` и CNAME `*`) и добавь:
+   - `ALIAS` для `soltherio.fun` → `solther.onrender.com` (точное имя покажет Render);
+   - `CNAME` для `www` → то же имя.
+   HTTPS Render выпустит сам за несколько минут.
 
-Домен подключается к любому из них. Cloudflare перед сервером — плюс: он защищает от DDoS (выстави `TRUST_PROXY=1`).
+Ограничения бесплатного Render: если 15 минут никто не заходил, сервер засыпает.
+Первый игрок ждёт примерно минуту, пока он проснётся. Пока сервер спит, раунды не идут.
+Бесплатных часов в месяце хватает на один сервис, который не спит круглосуточно.
 
 ## Что учесть
 
