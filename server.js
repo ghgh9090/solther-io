@@ -25,7 +25,8 @@ const CFG = {
   bots: num(process.env.BOTS, 14),
   dataDir: process.env.DATA_DIR || path.join(__dirname, 'data'),
   // SOL coins on the map
-  orbDailySol: num(process.env.ORB_DAILY_SOL, 0),   // 0 = feature off
+  orbPercent: num(process.env.ORB_PERCENT, 10),     // daily coin budget: % of the free fee-wallet balance (0 = off)
+  orbDailySol: num(process.env.ORB_DAILY_SOL, 0),   // optional hard cap per day in SOL (0 = no cap)
   orbValueSol: num(process.env.ORB_VALUE_SOL, 0.002),
   orbMax: num(process.env.ORB_MAX, 6),
   surviveSec: num(process.env.SURVIVE_SEC, 60),
@@ -175,20 +176,36 @@ function spawnNatural() { const [x, y] = randInRect(1); spawnFood(x, y, Math.ran
 // ---- SOL coins: spawn from a daily budget, carried until the holder survives SURVIVE_SEC, then banked ----
 let solOrbs = [], nextOrb = 1, orbsDirty = true, lastOrbSpawn = 0;
 const today = () => new Date().toISOString().slice(0, 10);
+const orbsOn = () => CFG.orbValueSol > 0 && (CFG.orbPercent > 0 || CFG.orbDailySol > 0);
+// SOL in the fee wallet that nobody has been promised yet (coins being carried are already promised)
+function freeLamports() {
+  const l = vaultCache.lamports; if (l == null) return 0;
+  let carried = 0; for (const s of snakes) for (const c of s.carry) carried += c.l;
+  return Math.max(0, l - totalOwed() - carried - 5e6);
+}
+// Coins are paid from creator fees: each day ORB_PERCENT% of the free balance (capped by ORB_DAILY_SOL if set).
+// A coin counts against the budget when it is picked up, not when it appears, so the field always has coins.
 function orbBudgetLeft() {
-  if (DB.orbDay.day !== today()) DB.orbDay = { day: today(), issued: 0 };
-  return Math.max(0, Math.round(CFG.orbDailySol * LAMPORTS) - DB.orbDay.issued);
+  if (!orbsOn()) return 0;
+  if (DB.orbDay.day !== today()) DB.orbDay = { day: today(), issued: 0, budget: 0 };
+  const free = freeLamports();
+  if (!DB.orbDay.budget && free > 0) {
+    let b = Math.floor(free * Math.max(0, CFG.orbPercent) / 100);
+    if (CFG.orbPercent <= 0) b = free;
+    if (CFG.orbDailySol > 0) b = Math.min(b, Math.round(CFG.orbDailySol * LAMPORTS));
+    DB.orbDay.budget = b;
+  }
+  return Math.max(0, Math.min((DB.orbDay.budget || 0) - DB.orbDay.issued, free));
 }
 function maybeSpawnOrb() {
-  if (CFG.orbDailySol <= 0 || CFG.orbValueSol <= 0) return;
+  if (!orbsOn()) return;
   const value = Math.round(CFG.orbValueSol * LAMPORTS);
-  if (solOrbs.filter(o => !o.drop).length >= CFG.orbMax) return;
-  const interval = 86400e3 / (CFG.orbDailySol / CFG.orbValueSol); // spread the budget evenly over the day
-  if (Date.now() - lastOrbSpawn < interval) return;
-  if (orbBudgetLeft() < value) return;
+  const fresh = solOrbs.filter(o => !o.drop);
+  if (fresh.length >= CFG.orbMax) return;
+  if (fresh.reduce((a, o) => a + o.l, 0) + value > orbBudgetLeft()) return;
   const [x, y] = randInRect(0.85, 60);
   solOrbs.push({ id: nextOrb++, x, y, l: value, drop: false });
-  DB.orbDay.issued += value; lastOrbSpawn = Date.now(); orbsDirty = true;
+  orbsDirty = true;
 }
 function dropCarry(s) {
   let lost = 0;
@@ -301,6 +318,7 @@ function eat(s) {
       const o = solOrbs[i];
       if (Math.hypot(o.x - s.x, o.y - s.y) < r + 22) {
         solOrbs.splice(i, 1); orbsDirty = true;
+        if (!o.drop) DB.orbDay.issued += o.l; // a fresh coin spends today's budget when picked up
         s.carry.push({ l: o.l, at: Date.now() });
         if (s.client) send(s.client, { t: 'sol', l: o.l, sec: CFG.surviveSec });
       }
@@ -667,7 +685,7 @@ const server = http.createServer(async (req, res) => {
         vault: { wallet: CFG.feeWallet, sol: lam(lamports), poolSol: lamports == null ? null : lam(poolFrom(lamports)) },
         tokenCa: CFG.tokenCa, online: clients.size, history: publicHistory(),
         perf: { tickMs: perf.avg, slowTicks: slow, snakes: snakes.length, foods: foods.size },
-        orbs: { enabled: CFG.orbDailySol > 0, valueSol: CFG.orbValueSol, surviveSec: CFG.surviveSec, dailySol: CFG.orbDailySol,
+        orbs: { enabled: orbsOn() && orbBudgetLeft() > 0, percent: CFG.orbPercent, valueSol: CFG.orbValueSol, surviveSec: CFG.surviveSec, dailySol: CFG.orbDailySol,
           leftTodaySol: lam(orbBudgetLeft()), onMap: solOrbs.length },
         banks: DB.banks.slice(0, 8).map(b => ({ name: b.name, sol: lam(b.l), at: b.at })),
         payouts: DB.payouts.slice(0, 8).map(p => ({ name: p.name, wallet: shortAddr(p.wallet), sol: lam(p.l), sig: p.sig, at: p.at })),
