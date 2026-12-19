@@ -187,8 +187,8 @@ let lastView=0;
 function sendView(force){
   const t=performance.now(); if(!force&&t-lastView<800) return; lastView=t;
   // while playing, ask for what the camera will show once zoomed in, not the zoomed-out lobby view
-  const z=state==='play'||state==='dying'?Math.max(cam.z,0.25):cam.z;
-  wsSend({t:'view',w:Math.ceil(W/2/z),h:Math.ceil(H/2/z)});
+  if(state==='play'||state==='dying'){ const z=Math.max(cam.z,0.25); wsSend({t:'view',w:Math.ceil(W/2/z),h:Math.ceil(H/2/z)}); }
+  else wsSend({t:'view',w:WX+100,h:WY+100}); // lobby: the whole field, the camera drifts over it
 }
 function sendInput(){
   if(state!=='play') return; const me=snakes.get(myId); if(!me) return;
@@ -236,9 +236,12 @@ function render(dt){
   // lobby / game over: the whole field behind the menu. Playing: follow your snake and zoom in.
   const inGame=state==='play'||state==='dying', me=snakes.get(myId);
   if(!inGame){
-    const zo=Math.min(W/(2*WX),H/(2*WY))*0.96;
-    if(!cam.init){ cam.x=0; cam.y=0; cam.z=zo; cam.init=true; }
-    cam.z+=(zo-cam.z)*0.06; cam.x+=(0-cam.x)*0.06; cam.y+=(0-cam.y)*0.06;
+    // fill the whole screen with the field (no bands), and drift slowly across the part that doesn't fit
+    const zo=Math.max(W/(2*WX),H/(2*WY))*1.04;
+    const px=Math.max(0,WX-W/2/zo), py=Math.max(0,WY-H/2/zo);
+    const tx=Math.sin(t*0.045)*px, ty=Math.sin(t*0.06+1)*py;
+    if(!cam.init){ cam.x=tx; cam.y=ty; cam.z=zo; cam.init=true; }
+    cam.z+=(zo-cam.z)*0.06; cam.x+=(tx-cam.x)*0.06; cam.y+=(ty-cam.y)*0.06;
   } else if(me&&me.seen){
     const base=clamp(Math.max(W,H)/1500,0.62,1.25), r0=radiusOf(me.mass);
     const zt=base*clamp(1.15-(r0-10)*0.017,0.42,1.15);
