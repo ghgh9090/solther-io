@@ -689,7 +689,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, {
         round: { id: DB.round.id, start: DB.round.start, end: DB.round.end, minutes: CFG.roundMinutes, minAliveSec: CFG.minAliveSec, splitMode: CFG.splitMode,
           qualifiedNow: snakes.filter(s => isEligible(s, Date.now())).length },
-        vault: { wallet: CFG.feeWallet, sol: lam(lamports), poolSol: lamports == null ? null : lam(poolFrom(lamports)) },
+        vault: { wallet: CFG.feeWallet, sol: lam(lamports), poolSol: lamports == null && CFG.feeWallet ? null : lam(poolFrom(lamports)) },
         tokenCa: CFG.tokenCa, online: clients.size, history: publicHistory(),
         perf: { tickMs: perf.avg, slowTicks: slow, snakes: snakes.length, foods: foods.size },
         orbs: { enabled: orbsOn() && orbBudgetLeft() > 0, percent: CFG.orbPercent, valueSol: CFG.orbValueSol, surviveSec: CFG.surviveSec, dailySol: CFG.orbDailySol,
