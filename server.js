@@ -486,8 +486,10 @@ function viewFor(c) {
   let cx, cy, follow = 0;
   if (c.snake && c.snake.alive) { cx = c.snake.x; cy = c.snake.y; follow = c.snake.id; }
   else if (c.deadAt && Date.now() - c.deadAt < 2500) { cx = c.deadX; cy = c.deadY; }
-  else { const l = leader(); if (l) { cx = l.x; cy = l.y; follow = l.id; } else { cx = 0; cy = 0; } }
-  const hw = c.vw + 250, hh = c.vh + 250;
+  else { cx = 0; cy = 0; } // lobby: the whole field
+  const playing = c.snake && c.snake.alive;
+  // players get their screen; the lobby may see the whole field (it shows behind the menu)
+  const hw = Math.min(c.vw, playing ? 2600 : WX + 100) + 250, hh = Math.min(c.vh, playing ? 1700 : WY + 100) + 250;
   return { x0: cx - hw, x1: cx + hw, y0: cy - hh, y1: cy + hh, follow };
 }
 function snakeInView(s, v) {
@@ -565,7 +567,7 @@ function onMessage(c, raw) {
       c.snake.wantBoost = !!m.b;
     }
   } else if (m.t === 'view') {
-    c.vw = clamp(+m.w || 800, 300, 2600); c.vh = clamp(+m.h || 500, 300, 1700);
+    c.vw = clamp(+m.w || 800, 300, WX + 100); c.vh = clamp(+m.h || 500, 300, WY + 100);
   } else if (m.t === 'join') {
     if (c.snake && c.snake.alive) return;
     const wallet = typeof m.wallet === 'string' ? m.wallet.trim() : '';

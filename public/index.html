@@ -184,7 +184,12 @@ function connect(){
 }
 function wsSend(o){ if(ws&&ws.readyState===1) ws.send(JSON.stringify(o)); }
 let lastView=0;
-function sendView(force){ const t=performance.now(); if(!force&&t-lastView<800) return; lastView=t; wsSend({t:'view',w:Math.ceil(W/2/cam.z),h:Math.ceil(H/2/cam.z)}); }
+function sendView(force){
+  const t=performance.now(); if(!force&&t-lastView<800) return; lastView=t;
+  // while playing, ask for what the camera will show once zoomed in, not the zoomed-out lobby view
+  const z=state==='play'||state==='dying'?Math.max(cam.z,0.25):cam.z;
+  wsSend({t:'view',w:Math.ceil(W/2/z),h:Math.ceil(H/2/z)});
+}
 function sendInput(){
   if(state!=='play') return; const me=snakes.get(myId); if(!me) return;
   const sx=(me.x-cam.x)*cam.z+W/2, sy=(me.y-cam.y)*cam.z+H/2, dx=input.mx-sx, dy=input.my-sy;
@@ -228,14 +233,17 @@ function glow(col){
 function render(dt){
   const t=nowS();
   // camera follows your snake (or the leader / where you died while in menus), zooming out as you grow
-  const tgt=snakes.get(myId)||snakes.get(followId);
-  if(tgt&&tgt.seen){
-    const base=clamp(Math.max(W,H)/1500,0.62,1.25), r0=radiusOf(tgt.mass);
-    const zt=base*clamp(1.15-(r0-10)*0.017,0.42,1.15)*(state==='play'?1:0.8);
-    if(!cam.init){ cam.x=tgt.x; cam.y=tgt.y; cam.z=zt; cam.init=true; }
-    cam.z+=(zt-cam.z)*0.04;
-    const k=state==='play'?0.2:0.04; cam.x+=(tgt.x-cam.x)*k; cam.y+=(tgt.y-cam.y)*k;
-  } else if(!cam.init) cam.z=clamp(Math.max(W,H)/1500,0.62,1.25)*0.8;
+  // lobby / game over: the whole field behind the menu. Playing: follow your snake and zoom in.
+  const inGame=state==='play'||state==='dying', me=snakes.get(myId);
+  if(!inGame){
+    const zo=Math.min(W/(2*WX),H/(2*WY))*0.96;
+    if(!cam.init){ cam.x=0; cam.y=0; cam.z=zo; cam.init=true; }
+    cam.z+=(zo-cam.z)*0.06; cam.x+=(0-cam.x)*0.06; cam.y+=(0-cam.y)*0.06;
+  } else if(me&&me.seen){
+    const base=clamp(Math.max(W,H)/1500,0.62,1.25), r0=radiusOf(me.mass);
+    const zt=base*clamp(1.15-(r0-10)*0.017,0.42,1.15);
+    cam.z+=(zt-cam.z)*0.06; cam.x+=(me.x-cam.x)*0.2; cam.y+=(me.y-cam.y)*0.2;
+  }
   const z=cam.z, vx0=cam.x-W/2/z-60, vx1=cam.x+W/2/z+60, vy0=cam.y-H/2/z-60, vy1=cam.y+H/2/z+60;
   X.setTransform(DPR,0,0,DPR,0,0); X.fillStyle='#1a0610'; X.fillRect(0,0,W,H);
   X.setTransform(DPR*z,0,0,DPR*z,DPR*(W/2-cam.x*z),DPR*(H/2-cam.y*z));
@@ -296,7 +304,7 @@ function drawSnake(s,t){
 
 // ---------- screens ----------
 function showMenu(){ state='menu'; $('menu').classList.remove('hidden'); $('over').classList.add('hidden'); $('top').classList.add('hidden'); $('hud').classList.add('hidden'); $('boostBtn').classList.add('hidden'); refreshStatus(); refreshClaim(); }
-function enterPlay(){ $('menu').classList.add('hidden'); $('over').classList.add('hidden'); $('top').classList.remove('hidden'); $('hud').classList.remove('hidden'); $('carry').innerHTML=''; if(IS_TOUCH) $('boostBtn').classList.remove('hidden'); }
+function enterPlay(){ setTimeout(()=>sendView(true),0); $('menu').classList.add('hidden'); $('over').classList.add('hidden'); $('top').classList.remove('hidden'); $('hud').classList.remove('hidden'); $('carry').innerHTML=''; if(IS_TOUCH) $('boostBtn').classList.remove('hidden'); }
 function startGame(){
   if(!connected) return;
   const name=($('nick').value.trim()||'Player').slice(0,16);
